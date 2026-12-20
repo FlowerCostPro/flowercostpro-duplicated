@@ -64,6 +64,7 @@ export interface ArrangementRecipe {
   photo?: string;
   websiteUrl?: string;
   lastUpdated: Date;
+  laborPercent?: number | null;
 }
 
 export interface RecipeIngredient {
@@ -72,6 +73,20 @@ export interface RecipeIngredient {
   type: 'stem' | 'vase' | 'accessory' | 'other' | 'bunch';
   portionDivisor?: BunchPortion;
   notes?: string;
+}
+
+export type LossReason = 'spoiled' | 'damaged' | 'unsold' | 'other';
+
+export interface ProductLoss {
+  id: string;
+  templateId: string | null;
+  productName: string;
+  quantity: number;
+  reason: LossReason;
+  notes?: string;
+  unitCost?: number;
+  lossDate: Date;
+  recordedByName?: string;
 }
 
 export interface PricingProfile {

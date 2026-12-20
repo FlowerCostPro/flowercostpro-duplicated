@@ -1,11 +1,15 @@
 import React, { useState } from 'react';
-import { Library, CreditCard as Edit2, Trash2, Clock, Search, ListFilter as Filter, RefreshCw, PackageX } from 'lucide-react';
-import { ProductTemplate, MarkupSettings } from '../types/Product';
+import { Library, CreditCard as Edit2, Trash2, Clock, Search, ListFilter as Filter, RefreshCw, PackageX, TriangleAlert, Undo2 } from 'lucide-react';
+import { ProductTemplate, MarkupSettings, ProductLoss, LossReason } from '../types/Product';
 import { useToast } from './Toast';
 
 interface ProductLibraryProps {
   templates: ProductTemplate[];
   markupSettings: MarkupSettings;
+  losses: ProductLoss[];
+  onRecordLoss: (templateId: string, quantity: number, reason: LossReason, notes?: string, lossDate?: Date) => Promise<unknown>;
+  onUpdateLoss: (lossId: string, updates: { quantity?: number; reason?: LossReason; notes?: string; lossDate?: Date }) => Promise<void>;
+  onUndoLoss: (lossId: string) => Promise<void>;
   onUpdateTemplate: (templateId: string, updates: Partial<ProductTemplate>) => Promise<void>;
   onDeleteTemplate: (templateId: string) => void;
   onDeleteSampleProducts: () => Promise<number | void>;
@@ -14,6 +18,10 @@ interface ProductLibraryProps {
 const ProductLibrary: React.FC<ProductLibraryProps> = ({
   templates,
   markupSettings,
+  losses,
+  onRecordLoss,
+  onUpdateLoss,
+  onUndoLoss,
   onUpdateTemplate,
   onDeleteTemplate,
   onDeleteSampleProducts
@@ -32,6 +40,15 @@ const ProductLibrary: React.FC<ProductLibraryProps> = ({
   }>({ name: '', wholesaleCost: '', type: 'stem', unit: 'stem', inventoryCount: '', lowStockThreshold: '' });
   const [restockAmounts, setRestockAmounts] = useState<Record<string, string>>({});
   const [removingSamples, setRemovingSamples] = useState(false);
+
+  // Record-loss modal state
+  const [lossTemplate, setLossTemplate] = useState<ProductTemplate | null>(null);
+  const [lossQty, setLossQty] = useState('');
+  const [lossReason, setLossReason] = useState<LossReason>('spoiled');
+  const [lossNotes, setLossNotes] = useState('');
+  const [lossDate, setLossDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [savingLoss, setSavingLoss] = useState(false);
+  const [showLossHistory, setShowLossHistory] = useState(false);
 
   const sampleCount = templates.filter(t => t.isSample).length;
 
@@ -59,6 +76,44 @@ const ProductLibrary: React.FC<ProductLibraryProps> = ({
     } finally {
       setRemovingSamples(false);
     }
+  };
+
+  const handleRecordLoss = async () => {
+    if (!lossTemplate) return;
+    const qty = parseFloat(lossQty);
+    if (isNaN(qty) || qty <= 0) {
+      showToast('Please enter a quantity greater than zero.', 'warning');
+      return;
+    }
+    setSavingLoss(true);
+    try {
+      await onRecordLoss(lossTemplate.id, qty, lossReason, lossNotes.trim() || undefined, lossDate ? new Date(lossDate + 'T12:00:00') : undefined);
+      showToast(`Recorded loss of ${qty} × ${lossTemplate.name}`, 'success');
+      setLossTemplate(null);
+      setLossQty('');
+      setLossReason('spoiled');
+      setLossNotes('');
+    } catch {
+      showToast('Failed to record the loss. Please try again.', 'error');
+    } finally {
+      setSavingLoss(false);
+    }
+  };
+
+  const handleUndoLoss = async (loss: ProductLoss) => {
+    try {
+      await onUndoLoss(loss.id);
+      showToast(`Undone — ${loss.quantity} × ${loss.productName} returned to inventory`, 'success');
+    } catch {
+      showToast('Failed to undo the loss. Please try again.', 'error');
+    }
+  };
+
+  const REASON_LABELS: Record<LossReason, string> = {
+    spoiled: 'Spoiled',
+    damaged: 'Damaged',
+    unsold: 'Unsold / wilted',
+    other: 'Other'
   };
 
   const filteredAndSortedTemplates = [...templates]
@@ -184,7 +239,53 @@ const ProductLibrary: React.FC<ProductLibraryProps> = ({
             Remove all sample products ({sampleCount})
           </button>
         )}
+        {losses.length > 0 && (
+          <button
+            onClick={() => setShowLossHistory(!showLossHistory)}
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-amber-700 hover:text-amber-800 hover:bg-amber-50 px-3 py-1.5 rounded-md border border-amber-200 transition-colors"
+          >
+            <TriangleAlert className="w-4 h-4" />
+            Loss history ({losses.length})
+          </button>
+        )}
       </div>
+
+      {/* Loss history */}
+      {showLossHistory && (
+        <div className="mb-6 border border-amber-200 rounded-lg overflow-hidden">
+          <div className="bg-amber-50 px-4 py-2 text-sm font-medium text-amber-800">
+            Recent losses — undo puts the quantity back into inventory
+          </div>
+          <div className="divide-y divide-gray-100 max-h-64 overflow-y-auto">
+            {losses.slice(0, 50).map((loss) => (
+              <div key={loss.id} className="flex items-center justify-between px-4 py-2 text-sm">
+                <div className="min-w-0">
+                  <span className="font-medium text-gray-800">{loss.productName}</span>
+                  <span className="text-gray-500"> — {loss.quantity} × {REASON_LABELS[loss.reason]}</span>
+                  <span className="text-gray-400 text-xs ml-2">
+                    {loss.lossDate.toLocaleDateString()}
+                    {loss.recordedByName ? ` · ${loss.recordedByName}` : ''}
+                  </span>
+                </div>
+                <div className="flex items-center gap-3 flex-shrink-0 ml-3">
+                  <span className="text-gray-600">${(loss.unitCost ?? 0) * loss.quantity}</span>
+                  <button
+                    onClick={() => handleUndoLoss(loss)}
+                    className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-red-600 transition-colors"
+                    title="Undo this loss — quantity returns to inventory"
+                  >
+                    <Undo2 className="w-3.5 h-3.5" />
+                    Undo
+                  </button>
+                </div>
+              </div>
+            ))}
+            {losses.length === 0 && (
+              <div className="px-4 py-3 text-sm text-gray-500">No losses recorded yet.</div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Search and Filter */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
@@ -305,6 +406,15 @@ const ProductLibrary: React.FC<ProductLibraryProps> = ({
                 <div className="flex justify-between items-start mb-2">
                   <h3 className="font-medium text-gray-800 text-sm">{template.name}</h3>
                   <div className="flex gap-1">
+                    {template.inventoryCount !== undefined && (
+                      <button
+                        onClick={() => setLossTemplate(template)}
+                        className="text-gray-400 hover:text-amber-600 transition-colors"
+                        title="Record loss (spoiled, damaged, unsold)"
+                      >
+                        <TriangleAlert className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     <button
                       onClick={() => handleEdit(template)}
                       className="text-gray-400 hover:text-blue-600 transition-colors"
@@ -412,6 +522,88 @@ const ProductLibrary: React.FC<ProductLibraryProps> = ({
           </div>
         ))}
       </div>
+
+      {/* Record loss modal */}
+      {lossTemplate && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6">
+            <div className="flex items-center gap-2 mb-4">
+              <TriangleAlert className="w-5 h-5 text-amber-600" />
+              <h3 className="text-lg font-semibold text-gray-800">Record product loss</h3>
+            </div>
+            <p className="text-sm text-gray-600 mb-4">
+              {lossTemplate.name} — currently {formatInventory(lossTemplate.inventoryCount, lossTemplate.unit, lossTemplate.type) || 'not tracked'}.
+              The quantity will come out of inventory right away.
+            </p>
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-gray-500 mb-1">Quantity lost</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={lossQty}
+                    onChange={(e) => setLossQty(e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    placeholder="0"
+                    autoFocus
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-500 mb-1">Date</label>
+                  <input
+                    type="date"
+                    value={lossDate}
+                    max={new Date().toISOString().slice(0, 10)}
+                    onChange={(e) => setLossDate(e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1">Reason</label>
+                <select
+                  value={lossReason}
+                  onChange={(e) => setLossReason(e.target.value as LossReason)}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+                >
+                  <option value="spoiled">Spoiled</option>
+                  <option value="damaged">Damaged</option>
+                  <option value="unsold">Unsold / wilted</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1">Notes (optional)</label>
+                <input
+                  type="text"
+                  value={lossNotes}
+                  onChange={(e) => setLossNotes(e.target.value)}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  placeholder="e.g., left cooler door open overnight"
+                />
+              </div>
+            </div>
+            <div className="flex gap-2 mt-5">
+              <button
+                onClick={() => setLossTemplate(null)}
+                disabled={savingLoss}
+                className="flex-1 px-4 py-2 text-sm font-medium text-gray-600 border border-gray-300 rounded-md hover:bg-gray-50 transition-colors disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleRecordLoss}
+                disabled={savingLoss || !lossQty}
+                className="flex-1 px-4 py-2 text-sm font-medium text-white bg-amber-600 rounded-md hover:bg-amber-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {savingLoss ? 'Saving...' : 'Record loss'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

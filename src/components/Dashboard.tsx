@@ -46,6 +46,7 @@ const Dashboard: React.FC<DashboardProps> = ({
     { id: 'my-orders', label: 'My Orders', icon: ShoppingCart, ownerOnly: false },
     { id: 'orders', label: 'Order History', icon: ShoppingCart, ownerOnly: true },
     { id: 'products', label: 'Product Library', icon: Package, ownerOnly: true },
+    { id: 'loss-report', label: 'Loss Report', icon: AlertTriangle, ownerOnly: true },
     { id: 'low-stock', label: 'Low Stock Alert', icon: AlertTriangle, ownerOnly: true },
     { id: 'analytics', label: 'Profit Analytics', icon: TrendingUp, ownerOnly: true },
     { id: 'insights', label: 'Business Insights', icon: TrendingUp, ownerOnly: true },

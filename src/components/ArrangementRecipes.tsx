@@ -72,7 +72,6 @@ const ArrangementRecipes = ({
     let totalWholesale = 0;
     let totalRetail = 0;
     let missingItems: string[] = [];
-
     recipe.ingredients.forEach(ingredient => {
       // Try to find matching template
       const template = templates.find(t => 
@@ -97,13 +96,21 @@ const ArrangementRecipes = ({
       }
     });
 
-    const profit = totalRetail - totalWholesale;
-    const websiteProfit = recipe.websitePrice - totalWholesale;
+    // Labor: use the recipe's saved labor percent (captured when the recipe was saved);
+    // fall back to the current global labor setting for older recipes.
+    const laborPct = recipe.laborPercent ?? markupSettings.laborPercent ?? 0;
+    const priceBasis = recipe.websitePrice > 0 ? recipe.websitePrice : totalRetail;
+    const laborAmount = laborPct > 0 ? Math.round(priceBasis * (laborPct / 100) * 100) / 100 : 0;
+
+    const profit = totalRetail - totalWholesale - laborAmount;
+    const websiteProfit = recipe.websitePrice - totalWholesale - laborAmount;
     const profitDifference = websiteProfit - profit;
 
     return {
       totalWholesale,
       totalRetail,
+      laborAmount,
+      laborPercent: laborPct,
       profit,
       websiteProfit,
       profitDifference,
@@ -873,6 +880,12 @@ const ArrangementRecipes = ({
                         <span className="text-gray-600">Your Profit:</span>
                         <div className="font-medium text-blue-600">${costAnalysis.profit.toFixed(2)}</div>
                       </div>
+                      {costAnalysis.laborAmount > 0 && (
+                        <div>
+                          <span className="text-gray-600">Labor ({costAnalysis.laborPercent}%):</span>
+                          <div className="font-medium text-amber-600">${costAnalysis.laborAmount.toFixed(2)}</div>
+                        </div>
+                      )}
                       <div>
                         <span className="text-gray-600">Website Profit:</span>
                         <div className={`font-medium ${costAnalysis.websiteProfit >= 0 ? 'text-green-600' : 'text-red-600'}`}>

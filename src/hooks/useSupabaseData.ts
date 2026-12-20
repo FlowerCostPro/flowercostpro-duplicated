@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase';
-import { ProductTemplate, MarkupSettings, OrderRecord, ArrangementRecipe, POSSettings, Product, PricingProfile, StaffPricingProfile } from '../types/Product';
+import { ProductTemplate, MarkupSettings, OrderRecord, ArrangementRecipe, POSSettings, Product, PricingProfile, StaffPricingProfile, ProductLoss, LossReason } from '../types/Product';
 
 const DEFAULT_MARKUP: MarkupSettings = {
   stem: 2.5,
@@ -44,6 +44,7 @@ export const useSupabaseData = (userId: string | null, ownerId?: string | null) 
   });
   const [pricingProfiles, setPricingProfiles] = useState<PricingProfile[]>([]);
   const [staffPricingProfiles, setStaffPricingProfiles] = useState<StaffPricingProfile[]>([]);
+  const [productLosses, setProductLosses] = useState<ProductLoss[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const loadProfile = async () => {
@@ -258,6 +259,7 @@ export const useSupabaseData = (userId: string | null, ownerId?: string | null) 
         websitePrice: Number(recipe.website_price),
         websiteUrl: recipe.website_url || undefined,
         photo: recipe.photo || undefined,
+        laborPercent: recipe.labor_percent != null ? Number(recipe.labor_percent) : null,
         ingredients: (recipe.ingredients || []).map((ingredient: any) => ({
           name: ingredient.name,
           quantity: ingredient.quantity,
@@ -343,6 +345,177 @@ export const useSupabaseData = (userId: string | null, ownerId?: string | null) 
   };
 
   // Load all data
+  // Load product losses
+  const loadProductLosses = async () => {
+    if (!dataUserId) return;
+    const capturedDataUserId = dataUserId;
+    const isStaff = ownerId && ownerId !== userId;
+
+    try {
+      const { data, error } = isStaff
+        ? await supabase.rpc('get_staff_product_losses')
+        : await supabase.rpc('get_product_losses');
+
+      if (error) throw error;
+      if (dataUserIdRef.current !== capturedDataUserId) return; // stale load
+
+      const losses: ProductLoss[] = (data || []).map((loss: any) => ({
+        id: loss.id,
+        templateId: loss.template_id || null,
+        productName: loss.product_name,
+        quantity: Number(loss.quantity),
+        reason: loss.reason as LossReason,
+        notes: loss.notes || undefined,
+        // unit_cost is only returned to owners — staff never receive dollar values
+        unitCost: loss.unit_cost != null ? Number(loss.unit_cost) : undefined,
+        lossDate: new Date(loss.loss_date),
+        recordedByName: loss.recorded_by_name || undefined
+      }));
+
+      setProductLosses(losses);
+    } catch (error: any) {
+      console.error('Error loading product losses:', error);
+    }
+  };
+
+  // Record a product loss (owner or staff). Server snapshots the wholesale cost.
+  const recordProductLoss = async (templateId: string, quantity: number, reason: LossReason, notes?: string, lossDate?: Date) => {
+    if (!userId) {
+      // Demo mode — deduct locally and store in localStorage
+      const template = productTemplates.find((t: ProductTemplate) => t.id === templateId);
+      if (!template) throw new Error('Product not found');
+      const newLoss: ProductLoss = {
+        id: `demo-loss-${Date.now()}`,
+        templateId,
+        productName: template.name,
+        quantity,
+        reason,
+        notes,
+        unitCost: template.wholesaleCost,
+        lossDate: lossDate ?? new Date()
+      };
+      const losses = [newLoss, ...productLosses];
+      setProductLosses(losses);
+      try { localStorage.setItem('demo_product_losses', JSON.stringify(losses)); } catch { /* storage full */ }
+      setProductTemplates((prev: ProductTemplate[]) =>
+        prev.map((t: ProductTemplate) =>
+          t.id === templateId && t.inventoryCount !== undefined
+            ? { ...t, inventoryCount: Math.max(0, t.inventoryCount - quantity) }
+            : t
+        )
+      );
+      try {
+        const stored = localStorage.getItem('demo_product_templates');
+        if (stored) {
+          const parsed: ProductTemplate[] = JSON.parse(stored).map((t: any) => ({
+            ...t,
+            lastUsed: new Date(t.lastUsed)
+          }));
+          const updated = parsed.map((t: ProductTemplate) =>
+            t.id === templateId && t.inventoryCount !== undefined
+              ? { ...t, inventoryCount: Math.max(0, t.inventoryCount - quantity) }
+              : t
+          );
+          localStorage.setItem('demo_product_templates', JSON.stringify(updated));
+        }
+      } catch { /* ignore */ }
+      return newLoss;
+    }
+
+    try {
+      const { data, error } = await supabase.rpc('record_product_loss', {
+        p_template_id: templateId,
+        p_quantity: quantity,
+        p_reason: reason,
+        p_notes: notes || null,
+        p_loss_date: lossDate ? lossDate.toISOString().slice(0, 10) : null
+      });
+      if (error) throw error;
+
+      // Reload losses and templates (inventory changed server-side)
+      await Promise.all([loadProductLosses(), loadProductTemplates()]);
+      return data;
+    } catch (error: any) {
+      console.error('Error recording product loss:', error);
+      throw error;
+    }
+  };
+
+  // Edit a loss — inventory is restored/re-deducted server-side
+  const updateProductLoss = async (lossId: string, updates: { quantity?: number; reason?: LossReason; notes?: string; lossDate?: Date }) => {
+    if (!userId) {
+      const losses = productLosses.map((l: ProductLoss) =>
+        l.id === lossId
+          ? { ...l, ...updates, lossDate: updates.lossDate ?? l.lossDate }
+          : l
+      );
+      setProductLosses(losses);
+      try { localStorage.setItem('demo_product_losses', JSON.stringify(losses)); } catch { /* ignore */ }
+      return;
+    }
+
+    try {
+      const { error } = await supabase.rpc('update_product_loss', {
+        p_loss_id: lossId,
+        p_quantity: updates.quantity ?? null,
+        p_reason: updates.reason ?? null,
+        p_notes: updates.notes ?? null,
+        p_loss_date: updates.lossDate ? updates.lossDate.toISOString().slice(0, 10) : null
+      });
+      if (error) throw error;
+
+      await Promise.all([loadProductLosses(), loadProductTemplates()]);
+    } catch (error: any) {
+      console.error('Error updating product loss:', error);
+      throw error;
+    }
+  };
+
+  // Undo a loss — inventory is restored server-side
+  const deleteProductLoss = async (lossId: string) => {
+    if (!userId) {
+      const loss = productLosses.find((l: ProductLoss) => l.id === lossId);
+      const losses = productLosses.filter((l: ProductLoss) => l.id !== lossId);
+      setProductLosses(losses);
+      try { localStorage.setItem('demo_product_losses', JSON.stringify(losses)); } catch { /* ignore */ }
+      if (loss) {
+        setProductTemplates((prev: ProductTemplate[]) =>
+          prev.map((t: ProductTemplate) =>
+            t.id === loss.templateId && t.inventoryCount !== undefined
+              ? { ...t, inventoryCount: t.inventoryCount + loss.quantity }
+              : t
+          )
+        );
+        try {
+          const stored = localStorage.getItem('demo_product_templates');
+          if (stored) {
+            const parsed: ProductTemplate[] = JSON.parse(stored).map((t: any) => ({
+              ...t,
+              lastUsed: new Date(t.lastUsed)
+            }));
+            const updated = parsed.map((t: ProductTemplate) =>
+              t.id === loss.templateId && t.inventoryCount !== undefined
+                ? { ...t, inventoryCount: t.inventoryCount + loss.quantity }
+                : t
+            );
+            localStorage.setItem('demo_product_templates', JSON.stringify(updated));
+          }
+        } catch { /* ignore */ }
+      }
+      return;
+    }
+
+    try {
+      const { error } = await supabase.rpc('delete_product_loss', { p_loss_id: lossId });
+      if (error) throw error;
+
+      await Promise.all([loadProductLosses(), loadProductTemplates()]);
+    } catch (error: any) {
+      console.error('Error deleting product loss:', error);
+      throw error;
+    }
+  };
+
   const loadAllData = async () => {
     if (!userId) {
       // Demo mode (not logged in)
@@ -449,6 +622,20 @@ export const useSupabaseData = (userId: string | null, ownerId?: string | null) 
       } catch (error) {
         console.error('Error loading demo POS settings from localStorage:', error);
       }
+
+      // Load demo product losses from localStorage if available
+      try {
+        const savedLosses = localStorage.getItem('demo_product_losses');
+        if (savedLosses) {
+          const parsed: ProductLoss[] = JSON.parse(savedLosses).map((l: any) => ({
+            ...l,
+            lossDate: new Date(l.lossDate)
+          }));
+          setProductLosses(parsed);
+        }
+      } catch (error) {
+        console.error('Error loading demo product losses from localStorage:', error);
+      }
       
       setLoading(false);
       return;
@@ -470,7 +657,8 @@ export const useSupabaseData = (userId: string | null, ownerId?: string | null) 
           loadSavedOrders(),
           loadArrangementRecipes(),
           loadPosSettings(),
-          loadPricingProfiles()
+          loadPricingProfiles(),
+          loadProductLosses()
         ]),
         timeout
       ]);
@@ -1042,7 +1230,8 @@ export const useSupabaseData = (userId: string | null, ownerId?: string | null) 
         p_website_price: recipe.websitePrice,
         p_website_url: recipe.websiteUrl || null,
         p_photo: recipe.photo || null,
-        p_ingredients: ingredientsJson
+        p_ingredients: ingredientsJson,
+        p_labor_percent: recipe.laborPercent ?? null
       });
 
       if (recipeError) throw recipeError;
@@ -1083,7 +1272,8 @@ export const useSupabaseData = (userId: string | null, ownerId?: string | null) 
         p_website_price: updates.websitePrice ?? null,
         p_website_url: updates.websiteUrl ?? null,
         p_photo: updates.photo ?? null,
-        p_ingredients: ingredientsJson
+        p_ingredients: ingredientsJson,
+        p_labor_percent: updates.laborPercent !== undefined ? (updates.laborPercent ?? null) : null
       });
 
       if (recipeError) throw recipeError;
@@ -1249,6 +1439,12 @@ export const useSupabaseData = (userId: string | null, ownerId?: string | null) 
     savePosSettings,
     savePricingProfile,
     deletePricingProfile,
+    // Loss tracking
+    productLosses,
+    loadProductLosses,
+    recordProductLoss,
+    updateProductLoss,
+    deleteProductLoss,
     // Reload function
     loadAllData
   };

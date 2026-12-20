@@ -21,6 +21,7 @@ import StaffInviteAcceptance from './components/StaffInviteAcceptance';
 import TrialExpiredOverlay from './components/TrialExpiredOverlay';
 import POSConfiguration from './components/POSConfiguration';
 import LowStockAlert from './components/LowStockAlert';
+import LossReport from './components/LossReport';
 import SubscriptionBanner from './components/SubscriptionBanner';
 import { supabase } from './lib/supabase';
 import { useSupabaseData } from './hooks/useSupabaseData';
@@ -255,7 +256,11 @@ function App() {
     pricingProfiles,
     staffPricingProfiles,
     savePricingProfile,
-    deletePricingProfile
+    deletePricingProfile,
+    productLosses,
+    recordProductLoss,
+    updateProductLoss,
+    deleteProductLoss
   } = useSupabaseData(user?.id || null, ownerId);
 
   useEffect(() => {
@@ -603,7 +608,7 @@ function App() {
   // Sections that staff are completely forbidden from accessing
   const OWNER_ONLY_SECTIONS = new Set([
     'settings', 'analytics', 'insights', 'products', 'low-stock',
-    'orders', 'team',
+    'orders', 'team', 'loss-report',
   ]);
 
   const isStaff = accountRole === 'staff';
@@ -738,9 +743,13 @@ function App() {
             templates={productTemplates}
             recipes={arrangementRecipes}
             markupSettings={markupSettings}
+            losses={productLosses}
             onSaveOrder={saveOrder}
             onOrderSaved={handleOrderSavedGuide}
             onUpdateOrder={handleUpdateOrder}
+            onSaveAsRecipe={isStaff ? undefined : wrappedSaveRecipe}
+            onRecordLoss={recordProductLoss}
+            onUndoLoss={deleteProductLoss}
             pricingProfiles={isStaff ? undefined : pricingProfiles}
             staffPricingProfiles={isStaff ? staffPricingProfiles : undefined}
             onOrderChange={handleOrderChange}
@@ -768,6 +777,10 @@ function App() {
             <ProductLibrary
               templates={productTemplates}
               markupSettings={markupSettings}
+              losses={productLosses}
+              onRecordLoss={recordProductLoss}
+              onUpdateLoss={updateProductLoss}
+              onUndoLoss={deleteProductLoss}
               onUpdateTemplate={updateProductTemplate}
               onDeleteTemplate={deleteProductTemplate}
               onDeleteSampleProducts={deleteSampleProducts}
@@ -808,6 +821,13 @@ function App() {
             onEditOrder={handleEditOrder}
             selectedOrderId={selectedOrderId}
             staffPricingProfiles={staffPricingProfiles}
+          />
+        );
+      case 'loss-report':
+        return (
+          <LossReport
+            losses={productLosses}
+            onUndoLoss={deleteProductLoss}
           />
         );
       case 'analytics':
