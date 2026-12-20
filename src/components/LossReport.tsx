@@ -8,7 +8,7 @@ interface LossReportProps {
   onUndoLoss: (lossId: string) => Promise<void>;
 }
 
-type PeriodKey = 'all' | '30' | '90' | '365' | 'year';
+type PeriodKey = 'all' | '30' | '90' | '365' | 'year' | 'pick-month' | 'pick-year';
 
 const REASON_LABELS: Record<LossReason, string> = {
   spoiled: 'Spoiled',
@@ -22,15 +22,34 @@ const PERIOD_LABELS: Record<PeriodKey, string> = {
   '30': 'Last 30 days',
   '90': 'Last 90 days',
   '365': 'Last 12 months',
-  year: 'This year'
+  year: 'This year',
+  'pick-month': 'Choose month…',
+  'pick-year': 'Choose year…'
 };
 
 const LossReport: React.FC<LossReportProps> = ({ losses, onUndoLoss }) => {
   const { showToast } = useToast();
   const [period, setPeriod] = useState<PeriodKey>('90');
+  const [pickedMonth, setPickedMonth] = useState(() =>
+    `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`
+  );
+  const [pickedYear, setPickedYear] = useState(() => new Date().getFullYear());
+
+  const yearsWithLosses = useMemo(() => {
+    const years = new Set<number>(losses.map((l) => l.lossDate.getFullYear()));
+    years.add(new Date().getFullYear());
+    return [...years].sort((a, b) => b - a);
+  }, [losses]);
 
   const filtered = useMemo(() => {
     const now = new Date();
+    if (period === 'pick-month') {
+      const [y, m] = pickedMonth.split('-').map(Number);
+      return losses.filter((l) => l.lossDate.getFullYear() === y && l.lossDate.getMonth() + 1 === m);
+    }
+    if (period === 'pick-year') {
+      return losses.filter((l) => l.lossDate.getFullYear() === pickedYear);
+    }
     return losses.filter((loss) => {
       if (period === 'all') return true;
       if (period === 'year') return loss.lossDate.getFullYear() === now.getFullYear();
@@ -39,7 +58,7 @@ const LossReport: React.FC<LossReportProps> = ({ losses, onUndoLoss }) => {
       cutoff.setDate(cutoff.getDate() - days);
       return loss.lossDate >= cutoff;
     });
-  }, [losses, period]);
+  }, [losses, period, pickedMonth, pickedYear]);
 
   const totalValue = filtered.reduce((sum, l) => sum + (l.unitCost ?? 0) * l.quantity, 0);
 
@@ -151,6 +170,25 @@ const LossReport: React.FC<LossReportProps> = ({ losses, onUndoLoss }) => {
               <option key={key} value={key}>{PERIOD_LABELS[key]}</option>
             ))}
           </select>
+          {period === 'pick-month' && (
+            <input
+              type="month"
+              value={pickedMonth}
+              onChange={(e) => setPickedMonth(e.target.value)}
+              className="px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+            />
+          )}
+          {period === 'pick-year' && (
+            <select
+              value={pickedYear}
+              onChange={(e) => setPickedYear(parseInt(e.target.value))}
+              className="px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+            >
+              {yearsWithLosses.map((y) => (
+                <option key={y} value={y}>{y}</option>
+              ))}
+            </select>
+          )}
           <button
             onClick={handleExport}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-gray-700 border border-gray-300 rounded-md hover:bg-gray-50 transition-colors"
