@@ -62,6 +62,18 @@ const LossReport: React.FC<LossReportProps> = ({ losses, onUndoLoss }) => {
 
   const totalValue = filtered.reduce((sum, l) => sum + (l.unitCost ?? 0) * l.quantity, 0);
 
+  // When viewing a single month, also compute that whole year's totals for context.
+  const yearTotal = useMemo(() => {
+    if (period !== 'pick-month') return null;
+    const [y] = pickedMonth.split('-').map(Number);
+    const yearLosses = losses.filter((l) => l.lossDate.getFullYear() === y);
+    return {
+      year: y,
+      count: yearLosses.length,
+      value: yearLosses.reduce((sum, l) => sum + (l.unitCost ?? 0) * l.quantity, 0)
+    };
+  }, [losses, period, pickedMonth]);
+
   const byReason = useMemo(() => {
     const map = new Map<LossReason, { count: number; value: number }>();
     filtered.forEach((l) => {
@@ -221,6 +233,15 @@ const LossReport: React.FC<LossReportProps> = ({ losses, onUndoLoss }) => {
           <p className="text-2xl font-bold text-gray-800">{byProduct.length}</p>
         </div>
       </div>
+
+      {/* Year total (shown when a specific month is selected) */}
+      {period === 'pick-month' && yearTotal && (
+        <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-6">
+          <p className="text-sm text-blue-700">{yearTotal.year} total (all months)</p>
+          <p className="text-2xl font-bold text-blue-800">${yearTotal.value.toFixed(2)}</p>
+          <p className="text-xs text-blue-600 mt-1">{yearTotal.count} losses recorded in {yearTotal.year}</p>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
         {/* By reason */}
