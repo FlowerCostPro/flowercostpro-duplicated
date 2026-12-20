@@ -3,7 +3,7 @@
 ## Product intent & audience
 
 - "FlowerCost Pro" — floral shop management app (built on a Node.js/Vite-React starter).
-- Two user roles with distinct visibility: owners (see costs, markups, dollar totals) and staff (operational, no dollar figures — cost hiding enforced server-side).
+- Two roles: owners (see costs, markups, dollar totals) and staff (operational, no dollar figures — cost hiding enforced server-side).
 - Core areas: product library with wholesale costs/inventory, order/arrangement builder, arrangement recipes, staff order screen with product search, loss tracking/reporting.
 - Inventory accuracy matters; costs/markups are owner-only data throughout.
 
@@ -13,19 +13,19 @@
 
 ## Visual design & UX direction
 
-- Modal/popup pattern (inline overlay div) for forms; CSV export/print pattern for reports.
-- Actions placed contextually on cards/pages (per-product buttons in Product Library, product-search staff entry in OrderBuilder).
-- Report views organize totals by period, product, and category.
+- Modal/popup pattern (inline overlay div) for forms, including a name-prompt modal with duplicate warning; CSV export/print pattern for reports.
+- Contextual per-card actions (e.g., product buttons in Product Library); report views organized by period, product, and category.
 
 ## Decisions, constraints & rationale
 
-- **Record loss (product library)** — implemented. Loss = product, quantity, reason (spoiled/damaged/unsold/other), date, wholesale cost at time of loss. Deducts inventory immediately via `restock_product_template` mechanism (works for both roles, sets absolute counts); undo/edit restores quantity. Owner-only Loss Report (new sidebar page) with totals by period/product/reason at historical cost, CSV export + print. Staff record losses from the product-search area of OrderBuilder; staff never see dollar figures (server-side hiding). Demo-mode losses load via demo-load block.
-- **Save arrangement to recipes** — implemented, owner-only. Button in OrderBuilder next to Save Order; name modal with duplicate warning (new name-prompt modal pattern). Saves products/quantities, labor, and markup only — no customer/order details, no second inventory deduction. Recipe RPCs delete-and-reinsert ingredients.
-- **Labor fix** — done: `calculateRecipeCost` now includes labor; recipe cost analysis shows a Labor line affecting profit and website-profit comparisons. Recipe pricing stays live (recalculated from current wholesale costs at view time, not frozen at save).
+- **Loss recording is owner-only** — owner enters losses in the Product Library. Loss = product, quantity, reason (spoiled/damaged/unsold/other), date, wholesale cost at time of loss; deducts inventory immediately via `restock_product_template` mechanism (absolute counts, works for both roles); undo/edit restores quantity.
+- **Staff relationship to losses**: view loss history only and restore mistaken losses back into inventory — they no longer record losses. The staff loss entry button/history was removed from OrderBuilder (Create Arrangement) along with its modal, handler, props, and constants. Owner-only Loss Report sidebar page remains (totals by period/product/reason at historical cost, CSV export + print). Staff still never see dollar figures (server-side hiding).
+- **Save arrangement to recipes** — implemented, owner-only. Button in OrderBuilder next to Save Order; saves products/quantities, labor, and markup only — no customer/order details, no second inventory deduction. Recipe RPCs delete-and-reinsert ingredients.
+- **Labor fix** — done: `calculateRecipeCost` includes labor; recipe cost analysis shows a Labor line. Recipe pricing stays live (recalculated from current wholesale costs at view time, not frozen at save).
+- **DB fix**: staff profile-based template loader had a Postgres `round()` type mismatch (float markup × numeric wholesale cost) that broke staff product search whenever an Occasion was selected; fixed via migration and deployed.
 - Hook pattern: state + staff/owner RPC split + demo branch; data loaded via `loadAllData` (demo + authenticated branches).
-- Sizing heuristic: loss feature ≈ 2× the save-to-recipes feature.
 
 ## Open questions & assumptions
 
-- Both prior defaults confirmed by user and implemented (staff loss entry via product search; recipe-saving owner-only).
-- E2E click-through not yet verified — only build + code/DB-permission checks; user should test one loss and one recipe save.
+- Verify staff product search works after the Occasion DB fix (user to test with a staff account).
+- End-to-end verification still outstanding for loss entry (as owner in Product Library) and staff loss-restore flow; earlier builds only checked build + code/DB permissions.

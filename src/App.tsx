@@ -743,13 +743,10 @@ function App() {
             templates={productTemplates}
             recipes={arrangementRecipes}
             markupSettings={markupSettings}
-            losses={productLosses}
             onSaveOrder={saveOrder}
             onOrderSaved={handleOrderSavedGuide}
             onUpdateOrder={handleUpdateOrder}
             onSaveAsRecipe={isStaff ? undefined : wrappedSaveRecipe}
-            onRecordLoss={recordProductLoss}
-            onUndoLoss={deleteProductLoss}
             pricingProfiles={isStaff ? undefined : pricingProfiles}
             staffPricingProfiles={isStaff ? staffPricingProfiles : undefined}
             onOrderChange={handleOrderChange}

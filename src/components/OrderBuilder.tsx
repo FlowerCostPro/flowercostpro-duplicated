@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, ChangeEvent } from 'react';
-import { ShoppingCart, Plus, Minus, Search, X, Camera, RefreshCw, BookOpen, TriangleAlert, Undo2 } from 'lucide-react';
-import { Product, MarkupSettings, ProductTemplate, OrderRecord, ArrangementRecipe, POSSettings, BunchPortion, PricingProfile, StaffPricingProfile, ProductLoss, LossReason } from '../types/Product';
+import { ShoppingCart, Plus, Minus, Search, X, Camera, RefreshCw, BookOpen } from 'lucide-react';
+import { Product, MarkupSettings, ProductTemplate, OrderRecord, ArrangementRecipe, POSSettings, BunchPortion, PricingProfile, StaffPricingProfile } from '../types/Product';
 import { useToast } from './Toast';
 import { supabase } from '../lib/supabase';
 
@@ -8,14 +8,11 @@ interface OrderBuilderProps {
   templates: ProductTemplate[];
   recipes: ArrangementRecipe[];
   markupSettings: MarkupSettings;
-  losses?: ProductLoss[];
   onSaveOrder: (order: OrderRecord) => Promise<OrderRecord | void> | void;
   onUpdateOrder?: (orderId: string, order: OrderRecord) => Promise<boolean | void> | boolean | void;
   onOrderChange?: (products: Product[]) => void;
   onOrderSaved?: (order: OrderRecord) => void;
   onSaveAsRecipe?: (recipe: ArrangementRecipe) => Promise<ArrangementRecipe | void>;
-  onRecordLoss?: (templateId: string, quantity: number, reason: LossReason, notes?: string, lossDate?: Date) => Promise<unknown>;
-  onUndoLoss?: (lossId: string) => Promise<void>;
   userRole?: 'owner' | 'manager' | 'staff';
   posSettings: POSSettings;
   initialOrder?: OrderRecord;
@@ -39,25 +36,15 @@ const PORTION_LABELS: Record<BunchPortion, string> = {
 
 const PORTION_DIVISORS: BunchPortion[] = [1, 2, 3, 4];
 
-const REASON_LABELS: Record<LossReason, string> = {
-  spoiled: 'Spoiled',
-  damaged: 'Damaged',
-  unsold: 'Unsold / wilted',
-  other: 'Other'
-};
-
 const OrderBuilder: React.FC<OrderBuilderProps> = ({
   templates,
   recipes,
   markupSettings,
-  losses = [],
   onSaveOrder,
   onUpdateOrder,
   onOrderChange,
   onOrderSaved,
   onSaveAsRecipe,
-  onRecordLoss,
-  onUndoLoss,
   userRole = 'owner',
   posSettings,
   initialOrder,
@@ -89,14 +76,6 @@ const OrderBuilder: React.FC<OrderBuilderProps> = ({
   const [showRecipeModal, setShowRecipeModal] = useState(false);
   const [recipeNameInput, setRecipeNameInput] = useState('');
   const [savingRecipe, setSavingRecipe] = useState(false);
-
-  // Staff loss-entry modal state
-  const [lossTemplate, setLossTemplate] = useState<ProductTemplate | null>(null);
-  const [lossQty, setLossQty] = useState('');
-  const [lossReason, setLossReason] = useState<LossReason>('spoiled');
-  const [lossNotes, setLossNotes] = useState('');
-  const [savingLoss, setSavingLoss] = useState(false);
-  const [showLossHistory, setShowLossHistory] = useState(false);
 
   // Pricing profile selection (occasion-based pricing)
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
@@ -557,28 +536,6 @@ const OrderBuilder: React.FC<OrderBuilderProps> = ({
     }
   };
 
-  const handleRecordLoss = async () => {
-    if (!onRecordLoss || !lossTemplate) return;
-    const qty = parseFloat(lossQty);
-    if (isNaN(qty) || qty <= 0) {
-      showToast('Please enter a quantity greater than zero.', 'warning');
-      return;
-    }
-    setSavingLoss(true);
-    try {
-      await onRecordLoss(lossTemplate.id, qty, lossReason, lossNotes.trim() || undefined);
-      showToast(`Recorded loss of ${qty} × ${lossTemplate.name}`, 'success');
-      setLossTemplate(null);
-      setLossQty('');
-      setLossReason('spoiled');
-      setLossNotes('');
-    } catch {
-      showToast('Failed to record the loss. Please try again.', 'error');
-    } finally {
-      setSavingLoss(false);
-    }
-  };
-
   const handleSaveOrder = async () => {
     if (!orderName.trim() || orderItems.length === 0) {
       if (!orderName.trim()) {
@@ -868,20 +825,9 @@ const OrderBuilder: React.FC<OrderBuilderProps> = ({
         {/* Individual Product Search */}
         {(userRole !== 'staff' || arrangementMode === 'custom') && (
         <div className={userRole === 'staff' ? 'mb-6' : ''}>
-        <div className="flex items-center justify-between mb-2">
-          <label className="block text-sm font-medium text-gray-700">
-            {userRole === 'staff' ? '🌹 Build Custom Arrangement' : '🌹 Add Individual Products'}
-          </label>
-          {userRole === 'staff' && onRecordLoss && (
-            <button
-              onClick={() => setShowLossHistory(!showLossHistory)}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 hover:text-amber-800 hover:bg-amber-50 px-2 py-1 rounded-md border border-amber-200 transition-colors"
-            >
-              <TriangleAlert className="w-3.5 h-3.5" />
-              Losses{losses.length > 0 ? ` (${losses.length})` : ''}
-            </button>
-          )}
-        </div>
+        <label className="block text-sm font-medium text-gray-700 mb-2">
+          {userRole === 'staff' ? '🌹 Build Custom Arrangement' : '🌹 Add Individual Products'}
+        </label>
         <div className="relative">
           <div className="flex items-center">
             <Search className="w-4 h-4 text-gray-400 absolute left-3" />
@@ -950,21 +896,6 @@ const OrderBuilder: React.FC<OrderBuilderProps> = ({
                       <div className="text-sm text-blue-600">
                         ${fullRetail.toFixed(2)} retail
                       </div>
-                      {userRole === 'staff' && onRecordLoss && template.inventoryCount !== undefined && (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setLossTemplate(template);
-                            setLossQty('');
-                            setLossReason('spoiled');
-                            setLossNotes('');
-                          }}
-                          className="text-gray-400 hover:text-amber-600 transition-colors ml-2"
-                          title="Record a loss for this product (spoiled, damaged, unsold)"
-                        >
-                          <TriangleAlert className="w-4 h-4" />
-                        </button>
-                      )}
                     </div>
                   </div>
                 );
@@ -975,50 +906,6 @@ const OrderBuilder: React.FC<OrderBuilderProps> = ({
         </div>
         )}
       </div>
-
-      {/* Staff loss history (no dollar values) */}
-      {userRole === 'staff' && showLossHistory && (
-        <div className="mb-6 border border-amber-200 rounded-lg overflow-hidden">
-          <div className="bg-amber-50 px-4 py-2 text-sm font-medium text-amber-800">
-            Recent losses you and your team recorded — undo puts the quantity back into inventory
-          </div>
-          <div className="divide-y divide-gray-100 max-h-64 overflow-y-auto">
-            {losses.slice(0, 50).map((loss) => (
-              <div key={loss.id} className="flex items-center justify-between px-4 py-2 text-sm">
-                <div className="min-w-0">
-                  <span className="font-medium text-gray-800">{loss.productName}</span>
-                  <span className="text-gray-500"> — {loss.quantity} × {REASON_LABELS[loss.reason]}</span>
-                  <span className="text-gray-400 text-xs ml-2">
-                    {loss.lossDate.toLocaleDateString()}
-                    {loss.recordedByName ? ` · ${loss.recordedByName}` : ''}
-                    {loss.notes ? ` · "${loss.notes}"` : ''}
-                  </span>
-                </div>
-                {onUndoLoss && (
-                  <button
-                    onClick={async () => {
-                      try {
-                        await onUndoLoss(loss.id);
-                        showToast(`Undone — ${loss.quantity} × ${loss.productName} returned to inventory`, 'success');
-                      } catch {
-                        showToast('Failed to undo the loss. Please try again.', 'error');
-                      }
-                    }}
-                    className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-red-600 transition-colors flex-shrink-0 ml-3"
-                    title="Undo this loss — quantity returns to inventory"
-                  >
-                    <Undo2 className="w-3.5 h-3.5" />
-                    Undo
-                  </button>
-                )}
-              </div>
-            ))}
-            {losses.length === 0 && (
-              <div className="px-4 py-3 text-sm text-gray-500">No losses recorded yet.</div>
-            )}
-          </div>
-        </div>
-      )}
 
       {/* Order Items */}
       {orderItems.length > 0 && (
@@ -1442,64 +1329,6 @@ const OrderBuilder: React.FC<OrderBuilderProps> = ({
               </button>
               <button
                 onClick={() => setShowRecipeModal(false)}
-                className="px-4 py-2 border border-gray-300 text-gray-700 rounded-md hover:bg-gray-50 transition-colors"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {lossTemplate && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-lg p-6 w-full max-w-md">
-            <h3 className="text-lg font-semibold text-gray-800 mb-1">Record loss</h3>
-            <p className="text-sm text-gray-500 mb-4">{lossTemplate.name}</p>
-            <div className="grid grid-cols-2 gap-3 mb-3">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Quantity *</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  value={lossQty}
-                  onChange={(e) => setLossQty(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-amber-500"
-                  placeholder="e.g., 2"
-                  autoFocus
-                />
-              </div>
-            </div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Reason *</label>
-            <select
-              value={lossReason}
-              onChange={(e) => setLossReason(e.target.value as LossReason)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-amber-500 mb-3"
-            >
-              <option value="spoiled">Spoiled</option>
-              <option value="damaged">Damaged</option>
-              <option value="unsold">Unsold / wilted</option>
-              <option value="other">Other</option>
-            </select>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Notes (optional)</label>
-            <textarea
-              value={lossNotes}
-              onChange={(e) => setLossNotes(e.target.value)}
-              rows={2}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-amber-500 mb-4"
-              placeholder="Any details about this loss..."
-            />
-            <div className="flex gap-3">
-              <button
-                onClick={handleRecordLoss}
-                disabled={savingLoss}
-                className="flex-1 bg-amber-600 text-white py-2 px-4 rounded-md hover:bg-amber-700 transition-colors disabled:opacity-50"
-              >
-                {savingLoss ? 'Saving...' : 'Record loss'}
-              </button>
-              <button
-                onClick={() => setLossTemplate(null)}
                 className="px-4 py-2 border border-gray-300 text-gray-700 rounded-md hover:bg-gray-50 transition-colors"
               >
                 Cancel
